@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="ko">
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src blob: data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; form-action 'none'; base-uri 'none'">
+<title>Screenshot Redactor | 스크린샷 가리개</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f4f6fa;color:#17233d;font:16px/1.5 system-ui,sans-serif}main{max-width:950px;margin:auto;padding:32px 18px}h1{font-size:clamp(28px,5vw,42px);margin:.25em 0}header p{color:#475569;margin-top:0}.tag{font-weight:700;color:#165d52}.panel{background:white;border:1px solid #cbd5e1;border-radius:16px;padding:18px;margin:20px 0}.actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:14px}button{font:inherit;padding:8px 13px;color:inherit;border-radius:8px;border:1px solid #94a3b8;background:white;cursor:pointer}button:disabled{opacity:.5;cursor:default}button#save{background:#155e55;color:white;border-color:#155e55}#canvas{width:100%;height:auto;display:block;touch-action:none;cursor:crosshair;background:white}#canvas[hidden]{display:none}#status{min-height:1.5em}input{max-width:100%}
+</style>
+<main>
+<header><div class="tag">LOCAL PRIVACY TOOL</div><h1>스크린샷 가리개</h1><p>이미지에서 보내고 싶지 않은 내용을 검은 사각형으로 가려요. 외부 서버에 전송하지 않아요.</p></header>
+<section class="panel">
+<label for="file"><b>1. 이미지 열기</b> (PNG, JPEG, WebP)</label><br><input type="file" id="file" accept="image/png,image/jpeg,image/webp">
+<div class="actions"><button id="demo">가짜 예시 열기</button><button id="detect" disabled>이메일·전화번호 찾기</button><button id="undo" disabled>마지막 작업 취소</button><button id="save" disabled>PNG 저장</button></div>
+<p>2. 아래 이미지에서 가리고 싶은 곳을 드래그하세요. 자동 검색이 놓친 내용은 직접 가리고, 저장 전에 결과를 확인하세요.</p>
+<p id="status" role="status">이미지를 먼저 열어주세요.</p>
+<canvas id="canvas" hidden aria-label="스크린샷 가림 편집 영역"></canvas>
+</section>
+</main>
+<script>
+'use strict';
+const $=id=>document.getElementById(id), canvas=$('canvas'), ctx=canvas.getContext('2d'), base=document.createElement('canvas'), bx=base.getContext('2d');
+let groups=[], drag=null, ready=false, epoch=0, loading=false, scanning=false;
+function status(s){$('status').textContent=s}
+function buttons(){$('undo').disabled=!groups.length||loading;$('save').disabled=!groups.length||loading;$('detect').disabled=!ready||loading||scanning}
+function rect(a,b){return {x:Math.min(a.x,b.x),y:Math.min(a.y,b.y),w:Math.abs(a.x-b.x),h:Math.abs(a.y-b.y)}}
+function paint(){ctx.drawImage(base,0,0);ctx.fillStyle='#000';for(const group of groups)for(const r of group)ctx.fillRect(r.x,r.y,r.w,r.h);
+if(drag){const r=rect(drag.start,drag.end);ctx.strokeStyle='#d92353';ctx.lineWidth=Math.max(2,canvas.width/450);ctx.strokeRect(r.x,r.y,r.w,r.h)}}
+function reset(w,h){base.width=canvas.width=w;base.height=canvas.height=h;groups=[];drag=null;ready=true;canvas.hidden=false;buttons()}
+function activate(){paint();status('드래그해서 가릴 영역을 지정하세요.')}
+$('file').addEventListener('change',async e=>{
+ const f=e.target.files[0];e.target.value='';if(!f)return;
+ if(f.size>25*1024*1024||!['image/png','image/jpeg','image/webp'].includes(f.type)){status('25MB 이하의 PNG, JPEG, WebP 이미지를 선택하세요.');return}
+ const token=++epoch;loading=true;buttons();
+ try{const im=await createImageBitmap(f);try{if(token!==epoch)return;if(im.width*im.height>24e6)throw Error(); reset(im.width,im.height);bx.drawImage(im,0,0);activate()}finally{im.close()}}
+ catch{if(token===epoch)status('이미지를 열지 못했어요. 형식이나 크기를 확인하세요.')}
+ finally{if(token===epoch){loading=false;buttons()}}
+});
+$('demo').onclick=()=>{++epoch;loading=false;reset(900,420);bx.fillStyle='#ffffff';bx.fillRect(0,0,900,420);bx.fillStyle='#17233d';bx.font='bold 36px sans-serif';bx.fillText('DEMO RECEIPT',46,70);bx.font='28px monospace';['Email: sample@example.com','Phone: 010-0000-0000','Order: DEMO-000041','Item: Sample notebook'].forEach((s,i)=>bx.fillText(s,46,147+i*55));activate()};
+function point(e){const b=canvas.getBoundingClientRect();return {x:Math.floor(Math.max(0,Math.min(canvas.width,(e.clientX-b.left)*canvas.width/b.width))),y:Math.floor(Math.max(0,Math.min(canvas.height,(e.clientY-b.top)*canvas.height/b.height)))}}
+canvas.onpointerdown=e=>{if(!ready||loading||drag||e.button!==0)return;canvas.setPointerCapture(e.pointerId);drag={id:e.pointerId,start:point(e),end:point(e)}};
+canvas.onpointermove=e=>{if(drag?.id!==e.pointerId)return;drag.end=point(e);paint()};
+canvas.onpointercancel=e=>{if(drag?.id===e.pointerId){drag=null;paint()}};
+canvas.onpointerup=e=>{if(drag?.id!==e.pointerId)return;const r=rect(drag.start,point(e));drag=null;if(r.w>=2&&r.h>=2){groups.push([r]);status('가림 영역을 추가했어요. PNG 저장 전에 확인해 주세요.')}paint();buttons()};
+$('undo').onclick=()=>{groups.pop();paint();buttons();status('마지막 작업을 취소했어요.')};
+$('save').onclick=()=>{const out=document.createElement('canvas');out.width=base.width;out.height=base.height;const c=out.getContext('2d');c.drawImage(base,0,0);c.fillStyle='#000';for(const g of groups)for(const r of g)c.fillRect(r.x,r.y,r.w,r.h);out.toBlob(blob=>{if(!blob){status('저장에 실패했어요.');return}const u=URL.createObjectURL(blob),a=document.createElement('a');a.href=u;a.download='redacted.png';a.click();setTimeout(()=>URL.revokeObjectURL(u),1000);status('가린 픽셀을 합친 PNG를 저장했어요.')},'image/png')};
+$('detect').onclick=async()=>{
+ if(!['127.0.0.1','localhost'].includes(location.hostname)){status('자동 검색은 선택형 로컬 OCR을 켜면 사용할 수 있어요. README를 확인하세요.');return}
+ const token=epoch;scanning=true;buttons();status('내 PC에서 글자를 찾는 중…');
+ try{
+ const blob=await new Promise(res=>base.toBlob(res,'image/png'));
+ const response=await fetch('/ocr',{method:'POST',headers:{'Content-Type':'image/png'},body:blob});
+ if(!response.ok)throw Error();const matches=await response.json();if(token!==epoch)return;
+ const areas=matches.filter(r=>[r.x,r.y,r.w,r.h].every(Number.isFinite)&&r.w>0&&r.h>0);
+ if(areas.length){groups.push(areas);paint()}
+ status(areas.length?areas.length+'곳을 가렸어요. 놓친 내용이 있는지 꼭 확인하세요.':'확실한 이메일이나 전화번호를 찾지 못했어요. 직접 확인하세요.');
+ }catch{if(token===epoch)status('자동 검색을 실행하지 못했어요. README의 Tesseract 설치를 확인하세요.')}
+ finally{scanning=false;buttons()}
+};
+</script>
+</html>
